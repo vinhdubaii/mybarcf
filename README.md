@@ -1,10 +1,16 @@
 # mybarcf
 
-Polybar tối giản cho **i3wm**, có icon (Nerd Font).
+Polybar tối giản cho **i3wm**, có icon (Nerd Font), kèm cấu hình để **Alacritty trong suốt nhẹ** (picom).
 
 - **Trái:** workspace i3 (mặc định của i3, chỉ hiện workspace đang tồn tại)
 - **Giữa:** ngày giờ
 - **Phải:** volume · RAM · CPU · system tray · menu nguồn (Logout / Suspend / Reboot / Shutdown)
+
+| File | Chép tới |
+|---|---|
+| `config.ini`, `launch.sh` | `~/.config/polybar/` |
+| `picom.conf` | `~/.config/picom/picom.conf` |
+| `alacritty.toml` | `~/.config/alacritty/alacritty.toml` (chỉ khi chưa có) |
 
 ## Cài đặt (một lệnh)
 
@@ -14,12 +20,13 @@ bash <(curl -fsSL https://raw.githubusercontent.com/vinhdubaii/mybarcf/main/inst
 
 Script sẽ:
 
-1. Cài `polybar`, `pavucontrol` bằng trình quản lý gói của distro (pacman, apt, dnf, zypper, xbps, apk).
+1. Cài `polybar`, `pavucontrol` và `picom` bằng trình quản lý gói của distro (pacman, apt, dnf, zypper, xbps, apk). Không cài được `picom` thì chỉ cảnh báo, phần còn lại vẫn chạy.
 2. Cài font **Symbols Nerd Font** vào `~/.local/share/fonts`.
-3. **Ghi đè** `~/.config/polybar/config.ini` (bản cũ được backup thành `config.ini.bak-<thời gian>`).
-4. Comment out khối `bar { ... }` (i3bar) trong config i3 và thêm
-   `exec_always --no-startup-id ~/.config/polybar/launch.sh` (cũng có backup).
-5. Reload i3 để bar lên ngay.
+3. **Ghi đè** `~/.config/polybar/config.ini` và `~/.config/picom/picom.conf` (bản cũ được backup thành `*.bak-<thời gian>`).
+4. Đặt Alacritty `opacity = 0.9`. Nếu bạn đã có `alacritty.toml` thì **không ghi đè**: giữ nguyên nếu đã có `opacity`, còn không thì chỉ thêm đúng dòng đó (có backup).
+5. Comment out khối `bar { ... }` (i3bar) trong config i3, thêm
+   `exec_always --no-startup-id ~/.config/polybar/launch.sh` và `exec --no-startup-id picom -b` (cũng có backup; không thêm picom nếu config i3 đã nhắc tới picom/compton).
+6. Chạy picom và reload i3 để bar lên ngay.
 
 Hoặc clone về rồi chạy:
 
@@ -47,12 +54,19 @@ Sửa `~/.config/polybar/config.ini`, rồi chạy `~/.config/polybar/launch.sh`
 - Đổi màu: mục `[colors]` ở đầu file.
 - Đổi cỡ icon: `font-1 = "Symbols Nerd Font:size=12;3"`.
 
+**Terminal trong suốt:**
+
+- Đổi độ trong: dòng `opacity` trong `~/.config/alacritty/alacritty.toml` (1.0 = đặc, nhỏ hơn = trong hơn). Alacritty tự nạp lại khi lưu file.
+- Cần picom đang chạy thì `opacity` mới có tác dụng. Sau khi sửa `picom.conf`: `pkill picom; picom -b`.
+- `picom.conf` mặc định dùng `backend = "xrender"` cho chạy ổn trong máy ảo. Trên máy thật có thể đổi sang `"glx"`.
+
 Polybar < 3.7 chưa có module `internal/tray`; `install.sh` tự chuyển sang kiểu tray cũ (`tray-position = right`), khi đó tray nằm sát mép phải và menu nguồn đứng bên trái tray.
 
 ## Gỡ / khôi phục
 
 ```bash
 cp ~/.config/polybar/config.ini.bak-<thời gian> ~/.config/polybar/config.ini
+cp ~/.config/picom/picom.conf.bak-<thời gian> ~/.config/picom/picom.conf
 cp ~/.config/i3/config.bak-<thời gian> ~/.config/i3/config
 i3-msg reload
 ```

@@ -1,0 +1,4 @@
+# mybarcf - nền terminal trong suốt nhẹ (cần picom đang chạy).
+# 1.0 = đặc, càng nhỏ càng trong.
+[window]
+opacity = 0.9

@@ -5,11 +5,14 @@
 #   bash <(curl -fsSL https://raw.githubusercontent.com/vinhdubaii/mybarcf/main/install.sh)
 #
 # Script sẽ:
-#   1. cài polybar, pavucontrol, (nếu chưa có)
+#   1. cài polybar, pavucontrol (nếu chưa có) và picom (tùy chọn)
 #   2. cài font icon "Symbols Nerd Font" vào ~/.local/share/fonts
 #   3. GHI ĐÈ ~/.config/polybar/config.ini (bản cũ được backup lại)
-#   4. tắt khối `bar { ... }` (i3bar) trong config i3 (có backup) và thêm
-#      exec_always để i3 tự chạy polybar
+#   4. ghi ~/.config/picom/picom.conf (bản cũ được backup lại)
+#   5. đặt Alacritty trong suốt (opacity 0.9). Nếu đã có alacritty.toml thì
+#      KHÔNG ghi đè: giữ opacity bạn đã đặt, hoặc chỉ thêm đúng dòng opacity
+#   6. tắt khối `bar { ... }` (i3bar) trong config i3 (có backup), thêm
+#      exec_always chạy polybar và exec chạy picom
 #
 set -euo pipefail
 
@@ -38,6 +41,32 @@ trap 'rm -rf "$TMP"' EXIT
 # ---------------------------------------------------------------------------
 # 1. Gói phần mềm
 # ---------------------------------------------------------------------------
+
+# pm_install <gói...>: cài bằng trình quản lý gói của distro.
+# Trả về khác 0 nếu không cài được (người gọi tự quyết định có dừng hay không).
+pm_install() {
+  if ! command -v sudo >/dev/null 2>&1; then
+    warn "Không có sudo."
+    return 1
+  fi
+  if command -v pacman >/dev/null 2>&1; then
+    sudo pacman -S --needed --noconfirm "$@"
+  elif command -v apt-get >/dev/null 2>&1; then
+    sudo apt-get update && sudo apt-get install -y "$@"
+  elif command -v dnf >/dev/null 2>&1; then
+    sudo dnf install -y "$@"
+  elif command -v zypper >/dev/null 2>&1; then
+    sudo zypper --non-interactive install "$@"
+  elif command -v xbps-install >/dev/null 2>&1; then
+    sudo xbps-install -Sy "$@"
+  elif command -v apk >/dev/null 2>&1; then
+    sudo apk add "$@"
+  else
+    warn "Không nhận ra trình quản lý gói."
+    return 1
+  fi
+}
+
 install_packages() {
   local missing=0 c
   for c in polybar pavucontrol curl unzip fc-cache; do
@@ -48,25 +77,19 @@ install_packages() {
     return 0
   fi
 
-  command -v sudo >/dev/null 2>&1 || die "Thiếu gói và không có sudo. Hãy cài tay: polybar pavucontrol curl unzip fontconfig"
-
   say "Cài gói: polybar pavucontrol curl unzip fontconfig"
-  if command -v pacman >/dev/null 2>&1; then
-    sudo pacman -S --needed --noconfirm polybar pavucontrol curl unzip fontconfig
-  elif command -v apt-get >/dev/null 2>&1; then
-    sudo apt-get update
-    sudo apt-get install -y polybar pavucontrol curl unzip fontconfig
-  elif command -v dnf >/dev/null 2>&1; then
-    sudo dnf install -y polybar pavucontrol curl unzip fontconfig
-  elif command -v zypper >/dev/null 2>&1; then
-    sudo zypper --non-interactive install polybar pavucontrol curl unzip fontconfig
-  elif command -v xbps-install >/dev/null 2>&1; then
-    sudo xbps-install -Sy polybar pavucontrol curl unzip fontconfig
-  elif command -v apk >/dev/null 2>&1; then
-    sudo apk add polybar pavucontrol curl unzip fontconfig
-  else
-    die "Không nhận ra trình quản lý gói. Hãy cài tay: polybar pavucontrol curl unzip fontconfig"
+  pm_install polybar pavucontrol curl unzip fontconfig \
+    || die "Không cài được gói. Hãy cài tay: polybar pavucontrol curl unzip fontconfig"
+}
+
+# picom chỉ cần cho nền trong suốt, nên lỗi ở đây chỉ cảnh báo.
+install_picom() {
+  if command -v picom >/dev/null 2>&1; then
+    return 0
   fi
+  say "Cài picom (để terminal trong suốt)..."
+  pm_install picom \
+    || warn "Không cài được picom, bỏ qua. Cài tay gói 'picom' nếu muốn nền trong suốt."
 }
 
 # ---------------------------------------------------------------------------
@@ -144,7 +167,54 @@ install_config() {
 }
 
 # ---------------------------------------------------------------------------
-# 4. i3: tắt i3bar, tự chạy polybar
+# 4. picom và Alacritty (nền trong suốt)
+# ---------------------------------------------------------------------------
+install_picom_config() {
+  local dir="${XDG_CONFIG_HOME:-$HOME/.config}/picom" file
+  file="$dir/picom.conf"
+  mkdir -p "$dir"
+  fetch picom.conf "$TMP/picom.conf"
+
+  if [ -f "$file" ]; then
+    cp -a "$file" "$file.bak-$STAMP"
+    say "Đã backup picom.conf cũ: $file.bak-$STAMP"
+  fi
+  cp "$TMP/picom.conf" "$file"
+  say "Đã ghi $file"
+}
+
+install_alacritty_config() {
+  local dir="${XDG_CONFIG_HOME:-$HOME/.config}/alacritty" file
+  file="$dir/alacritty.toml"
+  mkdir -p "$dir"
+
+  if [ ! -f "$file" ]; then
+    fetch alacritty.toml "$file"
+    say "Đã tạo $file (opacity 0.9)"
+    return 0
+  fi
+
+  # Đã có config riêng: không ghi đè.
+  if grep -Eq '^[[:space:]]*opacity[[:space:]]*=' "$file"; then
+    say "alacritty.toml đã có opacity, giữ nguyên."
+    return 0
+  fi
+
+  cp -a "$file" "$file.bak-$STAMP"
+  if grep -Eq '^[[:space:]]*\[window\][[:space:]]*(#.*)?$' "$file"; then
+    awk '
+      { print }
+      !done && /^[ \t]*\[window\][ \t]*(#.*)?$/ { print "opacity = 0.9"; done = 1 }
+    ' "$file" >"$TMP/alacritty.new"
+    cat "$TMP/alacritty.new" >"$file"
+  else
+    printf '\n[window]\nopacity = 0.9\n' >>"$file"
+  fi
+  say "Đã thêm opacity = 0.9 vào $file (backup: $file.bak-$STAMP)"
+}
+
+# ---------------------------------------------------------------------------
+# 5. i3: tắt i3bar, tự chạy polybar và picom
 # ---------------------------------------------------------------------------
 patch_i3() {
   local cfg="" f
@@ -153,8 +223,9 @@ patch_i3() {
   done
 
   if [ -z "$cfg" ]; then
-    warn "Không thấy file config i3. Tự thêm dòng này vào config i3 của bạn:"
+    warn "Không thấy file config i3. Tự thêm các dòng này vào config i3 của bạn:"
     warn "  exec_always --no-startup-id $CONF_DIR/launch.sh"
+    warn "  exec --no-startup-id picom -b"
     return 0
   fi
 
@@ -184,10 +255,28 @@ patch_i3() {
       printf 'exec_always --no-startup-id %s\n' "$CONF_DIR/launch.sh"
     } >>"$cfg"
   fi
+
+  # picom: chỉ thêm nếu đã cài và config i3 chưa nhắc tới picom/compton.
+  # Dùng `exec` (không phải exec_always) để reload i3 không sinh thêm tiến trình.
+  if command -v picom >/dev/null 2>&1 && ! grep -Eq 'picom|compton' "$cfg"; then
+    {
+      printf '\n# [mybarcf] compositor (nền terminal trong suốt)\n'
+      printf 'exec --no-startup-id picom -b\n'
+    } >>"$cfg"
+  fi
   say "Đã cập nhật config i3: $cfg"
 }
 
+start_picom_now() {
+  if [ -n "${DISPLAY:-}" ] && command -v picom >/dev/null 2>&1 && ! pgrep -x picom >/dev/null 2>&1; then
+    say "Chạy picom..."
+    picom -b || warn "picom không khởi động được (thử: picom -b --backend xrender)."
+  fi
+}
+
 apply_now() {
+  start_picom_now
+
   if command -v i3-msg >/dev/null 2>&1 && pgrep -x i3 >/dev/null 2>&1; then
     say "Reload i3..."
     i3-msg reload >/dev/null || warn "i3-msg reload lỗi, hãy bấm Mod+Shift+C."
@@ -195,13 +284,16 @@ apply_now() {
     say "Chạy polybar..."
     setsid "$CONF_DIR/launch.sh" >/dev/null 2>&1 &
   else
-    say "Không thấy phiên X đang chạy: polybar sẽ lên ở lần đăng nhập i3 tới."
+    say "Không thấy phiên X đang chạy: polybar và picom sẽ lên ở lần đăng nhập i3 tới."
   fi
 }
 
 install_packages
+install_picom
 install_font
 install_config
+install_picom_config
+install_alacritty_config
 patch_i3
 apply_now
 
@@ -210,4 +302,5 @@ cat <<EOF
 Xong. Backup (nếu có) nằm cạnh file gốc với đuôi .bak-$STAMP
   - Khôi phục polybar: cp $CONF_DIR/config.ini.bak-$STAMP $CONF_DIR/config.ini
   - Log của polybar:   ${XDG_CACHE_HOME:-$HOME/.cache}/polybar-main.log
+  - Độ trong suốt terminal: sửa dòng opacity trong ~/.config/alacritty/alacritty.toml
 EOF
